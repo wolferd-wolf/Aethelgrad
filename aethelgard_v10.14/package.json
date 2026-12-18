@@ -1,0 +1,8 @@
+{
+  "name": "aethelgard",
+  "version": "2.0.0",
+  "description": "Aethelgard — Open-World Voxel Ecology & Hardcore Survival",
+  "scripts": {
+    "start": "python3 serve.py"
+  }
+}

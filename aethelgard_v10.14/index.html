@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Aethelgard v10.14 — Single-Pass AgX Lighting & 60 FPS Culling</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        /* Fallback if opened un-extracted inside a zip archive without styles/main.css */
+        svg { max-width: 24px; max-height: 24px; }
+        .hidden { display: none !important; }
+        #zip-extract-warning {
+            position: fixed; inset: 0; background: #0b0e12; color: #ede7dc;
+            display: flex; align-items: center; justify-content: center; text-align: center;
+            font-family: system-ui, sans-serif; padding: 24px; z-index: 9999;
+        }
+    </style>
+    <link rel="stylesheet" href="styles/main.css">
+    <script src="lib/three-lighting-bundle.js"></script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314171c'/%3E%3Cpath d='M16 5l9 22h-4.5l-1.8-4.5h-5.4L11.5 27H7L16 5zm0 7.2L14.2 17h3.6L16 12.2z' fill='%23f59e0b'/%3E%3C/svg%3E">
+</head>
+<body>
+    <div id="zip-extract-warning">
+        <div>
+            <h2 style="margin:0 0 8px;color:#d49642;">Extract the ZIP folder first</h2>
+            <p style="margin:0;color:#aba496;">Right-click <strong>aethelgard.zip</strong> → <strong>Extract All</strong>, then open <strong>aethelgard/index.html</strong>.</p>
+        </div>
+    </div>
+    <!-- Fullscreen 3D WebGL Viewport -->
+    <canvas id="game-canvas" aria-label="Aethelgard Open-World Wilderness Viewport"></canvas>
+
+    <!-- Floating World-Space Damage & Loot Popups -->
+    <div id="floating-layer" class="floating-layer" aria-hidden="true"></div>
+
+    <!-- Atmospheric Screen Vignettes -->
+    <div id="vignette-frost" class="screen-vignette" aria-hidden="true"></div>
+    <div id="vignette-blood" class="screen-vignette" aria-hidden="true"></div>
+    <div id="vignette-warmth" class="screen-vignette" aria-hidden="true"></div>
+    <div id="vignette-stealth" class="screen-vignette" aria-hidden="true"></div>
+    <div id="vignette-fatigue" class="screen-vignette" aria-hidden="true"></div>
+
+    <!-- Reticle & Bow Draw Ring -->
+    <div id="fp-reticle" class="fp-reticle hidden" aria-hidden="true">
+        <div class="reticle-dot"></div>
+        <svg class="reticle-arc" viewBox="0 0 40 40">
+            <circle cx="20" cy="20" r="14" class="reticle-ring-bg" />
+            <circle id="bow-charge-ring" cx="20" cy="20" r="14" class="reticle-ring-fill" />
+        </svg>
+    </div>
+
+    <!-- TOP INSTRUMENT BAR (Uncluttered v4.0: Icon-Only Wrist Watch + Settings Gear) -->
+    <header class="hud-top">
+        <!-- ROUNDED SURVIVAL FIELD WATCH (Press U or Click to switch modes) -->
+        <div id="wrist-watch" class="wrist-watch mode-1" title="Field Watch — Press U to switch mode">
+            <div class="watch-assembly">
+                <div class="watch-case" id="watch-case-btn" role="button" tabindex="0" aria-label="Toggle Field Watch Mode (U)">
+                    <span class="watch-crown" title="Mode Switch (U)"></span>
+                    <span class="watch-pusher"></span>
+                    <!-- Precision SVG Dial: 12 Hour Ticks + 3 Clean 104° Vital Arcs (HP, Water, Hunger) + Ana-Digi Hands -->
+                    <svg class="watch-svg" viewBox="0 0 120 120" aria-hidden="true">
+                        <defs>
+                            <radialGradient id="watchGlass" cx="34%" cy="26%" r="74%">
+                                <stop offset="0%" stop-color="rgba(255,255,255,0.14)"/>
+                                <stop offset="52%" stop-color="rgba(16,20,27,0.0)"/>
+                                <stop offset="100%" stop-color="rgba(0,0,0,0.48)"/>
+                            </radialGradient>
+                        </defs>
+                        <circle cx="60" cy="60" r="53" fill="#0c1016" stroke="#2c333f" stroke-width="1.2"/>
+                        <!-- Subtle Inner Chapter Ring & 12 Hour Ticks -->
+                        <g class="watch-ticks" stroke="rgba(226,216,197,0.32)" stroke-width="1.2" stroke-linecap="round">
+                            <line x1="60" y1="18" x2="60" y2="21.5"/>
+                            <line x1="81" y1="23.6" x2="79.2" y2="26.6"/>
+                            <line x1="96.4" y1="39" x2="93.4" y2="40.8"/>
+                            <line x1="102" y1="60" x2="98.5" y2="60"/>
+                            <line x1="96.4" y1="81" x2="93.4" y2="79.2"/>
+                            <line x1="81" y1="96.4" x2="79.2" y2="93.4"/>
+                            <line x1="60" y1="102" x2="60" y2="98.5"/>
+                            <line x1="39" y1="96.4" x2="40.8" y2="93.4"/>
+                            <line x1="23.6" y1="81" x2="26.6" y2="79.2"/>
+                            <line x1="18" y1="60" x2="21.5" y2="60"/>
+                            <line x1="23.6" y1="39" x2="26.6" y2="40.8"/>
+                            <line x1="39" y1="23.6" x2="40.8" y2="26.6"/>
+                        </g>
+                        <!-- 3 Segmented 100° Outer Vital Arcs (r=47, circ=295.31, 100°=82.03) with clean 20° icon gaps at 12, 4, 8 o'clock -->
+                        <!-- Top-Left Arc: Health (Crimson, 160°..260°) -->
+                        <circle cx="60" cy="60" r="47" fill="none" stroke="rgba(224,82,82,0.18)" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(160 60 60)"/>
+                        <circle id="arc-hp" cx="60" cy="60" r="47" fill="none" stroke="#e05252" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(160 60 60)"/>
+                        <!-- Top-Right Arc: Water/Thirst (Cyan, -80°..20°) -->
+                        <circle cx="60" cy="60" r="47" fill="none" stroke="rgba(56,189,248,0.18)" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(-80 60 60)"/>
+                        <circle id="arc-thirst" cx="60" cy="60" r="47" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(-80 60 60)"/>
+                        <!-- Bottom Arc: Hunger (Amber, 40°..140°) -->
+                        <circle cx="60" cy="60" r="47" fill="none" stroke="rgba(229,154,60,0.18)" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(40 60 60)"/>
+                        <circle id="arc-hunger" cx="60" cy="60" r="47" fill="none" stroke="#e59a3c" stroke-width="5" stroke-linecap="round" stroke-dasharray="82.03 295.31" transform="rotate(40 60 60)"/>
+                        <!-- Mode 2 Inner Stamina Ring (r=40, circ=251.33) -->
+                        <circle class="watch-m2-only" cx="60" cy="60" r="40" fill="none" stroke="rgba(232,199,84,0.14)" stroke-width="2.2"/>
+                        <circle id="arc-stam" class="watch-m2-only" cx="60" cy="60" r="40" fill="none" stroke="#e8c754" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="251.33 251.33" transform="rotate(-90 60 60)"/>
+                        <!-- Mode 2 Analog Chronometer Hands (clear center dial!) -->
+                        <g class="watch-m2-only watch-hands">
+                            <line id="watch-hand-hr" x1="60" y1="60" x2="60" y2="39" stroke="#f0e6d2" stroke-width="2.4" stroke-linecap="round"/>
+                            <line id="watch-hand-min" x1="60" y1="60" x2="60" y2="27" stroke="#d49642" stroke-width="1.6" stroke-linecap="round"/>
+                            <circle cx="60" cy="60" r="2.8" fill="#d49642" stroke="#0c1016" stroke-width="0.8"/>
+                        </g>
+                        <!-- Sapphire Crystal Glare -->
+                        <circle cx="60" cy="60" r="52" fill="url(#watchGlass)" pointer-events="none"/>
+                    </svg>
+                    <!-- Centered Weather Icon + Digital Time (shifts cleanly to 12/6 o'clock ana-digi layout in Mode 2!) -->
+                    <div class="watch-center">
+                        <span id="weather-svg" class="weather-icon"></span>
+                        <span id="day-clock" class="watch-time mono-num">08:00</span>
+                        <span id="watch-sub-tag" class="watch-sub mono-num">D1 · SPR</span>
+                    </div>
+                    <!-- Crisp Monochrome SVG Vital Markers nestled inside the 3 arc bezel gaps -->
+                    <span class="watch-arc-ico ico-hp" title="Health"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 14s-5.5-3.4-5.5-7.2A3.2 3.2 0 0 1 8 4.6a3.2 3.2 0 0 1 5.5 2.2C13.5 10.6 8 14 8 14z"/></svg></span>
+                    <span class="watch-arc-ico ico-water" title="Water"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l4.2 5.2a5.2 5.2 0 1 1-8.4 0L8 1.5z"/></svg></span>
+                    <span class="watch-arc-ico ico-hunger" title="Hunger"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M12.2 2.2a2.4 2.4 0 0 0-1.7 4.1L6.2 10.6 4.8 9.2a1 1 0 0 0-1.4 1.4l.5.5-.5.5a1 1 0 0 0 1.4 1.4l.5-.5.5.5a1 1 0 0 0 1.4-1.4l-1.4-1.4 4.3-4.3a2.4 2.4 0 1 0 2.1-3.7z"/></svg></span>
+                </div>
+
+                <!-- Watch Mode 2 Attached Chronometer Telemetry Pod (toggled by U) -->
+                <div class="watch-secondary hud-panel">
+                    <div class="watch-pod-head">
+                        <span id="watch-biome-short" class="watch-pod-biome">Meadow</span>
+                        <span id="affliction-badge" class="status-pill stable" title="Status">OK</span>
+                    </div>
+                    <div class="watch-pod-vitals mono-num">
+                        <span class="wp-stat hp" title="Health"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 14s-5.5-3.4-5.5-7.2A3.2 3.2 0 0 1 8 4.6a3.2 3.2 0 0 1 5.5 2.2C13.5 10.6 8 14 8 14z"/></svg><span id="val-hp">100</span></span>
+                        <span class="wp-stat hunger" title="Hunger"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M12.2 2.2a2.4 2.4 0 0 0-1.7 4.1L6.2 10.6 4.8 9.2a1 1 0 0 0-1.4 1.4l.5.5-.5.5a1 1 0 0 0 1.4 1.4l.5-.5.5.5a1 1 0 0 0 1.4-1.4l-1.4-1.4 4.3-4.3a2.4 2.4 0 1 0 2.1-3.7z"/></svg><span id="val-hunger">100</span></span>
+                        <span class="wp-stat water" title="Water"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l4.2 5.2a5.2 5.2 0 1 1-8.4 0L8 1.5z"/></svg><span id="val-thirst">100</span></span>
+                    </div>
+                    <div class="watch-icons-row">
+                        <div class="wind-dial compact" title="Wind Bearing">
+                            <div id="wind-arrow" class="wind-arrow">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                            </div>
+                        </div>
+                        <span id="watch-wind-spd" class="watch-chip mono-num" title="Wind Speed">6 km/h</span>
+                        <span id="watch-elev" class="watch-chip mono-num" title="Elevation">Y 36</span>
+                        <span id="watch-weight" class="watch-chip mono-num" title="Carry Weight">0/45 kg</span>
+                    </div>
+                    <div class="watch-icons-row">
+                        <span class="watch-chip mono-num" title="Body Temp"><em>Body</em> <span id="hud-temp">37°</span></span>
+                        <span class="watch-chip mono-num" title="Air Temp"><em>Air</em> <span id="temp-display">14°</span></span>
+                        <div class="watch-speed-row">
+                            <button type="button" data-speed="0" id="speed-0" class="speed-btn" title="Pause" aria-label="Pause simulation">II</button>
+                            <button type="button" data-speed="1" id="speed-1" class="speed-btn active" title="1x" aria-label="Normal speed 1x">1x</button>
+                            <button type="button" data-speed="3" id="speed-3" class="speed-btn" title="3x" aria-label="Fast speed 3x">3x</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Hidden legacy bar nodes kept so any fallback readers never throw -->
+            <div class="hidden">
+                <div id="bar-hp"></div><div id="bar-hunger"></div><div id="bar-thirst"></div><div id="bar-stam"></div>
+                <span id="season-badge">Spring</span>
+                <span id="biome-readout">Meadow</span>
+                <span id="stance-readout"></span>
+            </div>
+        </div>
+
+        <div class="hud-panel compass-ribbon" aria-label="Compass bearing">
+            <div class="compass-center-tick"></div>
+            <div id="compass-track" class="compass-track"></div>
+        </div>
+
+        <div class="hud-top-right">
+            <button type="button" id="btn-open-map" class="hud-panel map-trigger compact" title="Map (M)" aria-label="Open Map">
+                <canvas id="minimap-canvas" width="36" height="36"></canvas>
+                <span id="coords-readout" class="hidden">0, 0</span>
+            </button>
+
+            <!-- ICON-ONLY SETTINGS GEAR (No "Settings" text label) -->
+            <div class="settings-wrap">
+                <button type="button" id="btn-settings-gear" class="hud-panel gear-btn" aria-label="Options" title="Options">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                </button>
+                <div id="settings-popover" class="hud-panel settings-popover hidden">
+                    <button type="button" id="btn-quality" class="pop-row"><span>Graphics</span><strong id="quality-label" class="mono-num">MED</strong></button>
+                    <button type="button" id="btn-view-mode" class="pop-row"><span>Camera (V)</span><strong id="view-mode-label" class="mono-num">ISO</strong></button>
+                    <button type="button" id="btn-voxel-craft" class="pop-row"><span>Voxel Craft (N)</span><strong>Open</strong></button>
+                    <button type="button" id="btn-tracker" class="pop-row"><span>Tracker (Q)</span><strong>Toggle</strong></button>
+                    <button type="button" id="btn-professions" class="pop-row"><span>Professions (J)</span><strong>Loadout</strong></button>
+                    <div class="pop-zoom-row">
+                        <button type="button" id="btn-zoom-out" class="icon-btn" title="Zoom out (-)" aria-label="Zoom out">−</button>
+                        <button type="button" id="btn-zoom-in" class="icon-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+                        <button type="button" id="btn-audio" class="icon-btn" title="Sound">
+                            <svg id="audio-icon-off" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+                            <svg id="audio-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                        </button>
+                    </div>
+                    <button type="button" id="btn-save" class="pop-row"><span>Save (F5)</span><strong>Disk</strong></button>
+                    <button type="button" id="btn-new-world" class="pop-row"><span>New World</span><strong>Reset</strong></button>
+                    <button type="button" id="btn-guide" class="pop-row"><span>Controls (?)</span><strong>Help</strong></button>
+                </div>
+                <div id="affliction-hud" class="affliction-hud" aria-live="polite"></div>
+            </div>
+        </div>
+    </header>
+
+    <!-- ENTITY INSPECTOR CARD -->
+    <aside id="entity-inspector" class="hud-panel inspector-card hidden" aria-live="polite">
+        <div class="inspector-head">
+            <div>
+                <div class="inspector-title-row">
+                    <span id="insp-name" class="inspector-name">Timber Wolf</span>
+                    <span id="insp-rank" class="inspector-rank">Alpha</span>
+                </div>
+                <div id="insp-latin" class="inspector-latin">Canis lupus</div>
+            </div>
+            <button type="button" id="btn-close-inspector" class="icon-btn small" aria-label="Close inspector">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <div class="inspector-body mono-num">
+            <div class="insp-row"><span>State</span><strong id="insp-drive">Patrolling</strong></div>
+            <div class="insp-row"><span>Vitality</span><strong id="insp-hp">95 / 95</strong></div>
+            <div class="insp-row"><span>Hunger / Fear</span><strong id="insp-stats">40% / 0%</strong></div>
+        </div>
+    </aside>
+
+    <!-- EPHEMERAL EVENT TOAST -->
+    <div id="event-toast" class="event-toast hidden" aria-live="polite">
+        <div id="event-toast-inner" class="hud-panel toast-pill"></div>
+    </div>
+
+    <!-- BOTTOM DOCK (Uncluttered Minimal Hotbar + Non-Overlapping Prompt) -->
+    <footer class="hud-bottom">
+        <div id="status-pills" class="status-pills" aria-live="polite"></div>
+        <div id="fishing-hud" class="fishing-hud hidden" aria-label="Fishing Tension Bar">
+            <div id="fish-label" class="fish-label">Brook Trout · Press SPACE / E in Zone</div>
+            <div class="fish-track">
+                <div id="fish-zone" class="fish-zone"></div>
+                <div id="fish-cursor" class="fish-cursor"></div>
+            </div>
+        </div>
+        <div id="oxygen-meter" class="oxygen-meter hidden" aria-label="Underwater Breath">
+            <span class="oxy-icon">🫧</span>
+            <div class="oxy-track"><div id="oxy-fill" class="oxy-fill"></div></div>
+            <span id="oxy-val" class="oxy-val mono-num">100%</span>
+        </div>
+        <div id="mine-target-pill" class="mine-target-pill mono-num hidden"></div>
+        <div id="context-prompt" class="context-prompt inline-prompt hidden">
+            <span class="keycap">E</span>
+            <span id="context-prompt-text">Interact</span>
+        </div>
+        <div id="held-item-label" class="held-item-pill hidden"></div>
+        <nav class="hud-panel action-dock minimal-dock" aria-label="Hotbar">
+            <div id="hotbar-container" class="hotbar-grid"></div>
+        </nav>
+        <!-- Hidden legacy button hooks kept so existing listeners bind cleanly without clutter -->
+        <div class="hidden">
+            <button type="button" id="btn-action"><span id="action-label">Act</span></button>
+            <button type="button" id="btn-mine" aria-label="Mine block"></button>
+            <button type="button" id="btn-place" aria-label="Place block"></button>
+            <button type="button" id="btn-dodge" aria-label="Dodge"></button>
+            <button type="button" id="btn-satchel-toggle" aria-label="Toggle satchel"></button>
+            <button type="button" id="btn-craft-toggle" aria-label="Toggle crafting"></button>
+        </div>
+    </footer>
+
+    <!-- OVERHAULED SURVIVAL WORKBENCH / FURNACE / INVENTORY WINDOW -->
+    <div id="workstation-modal" class="ws-modal-backdrop hidden" role="dialog" aria-label="Workstation">
+        <div class="hud-panel ws-window">
+            <div class="ws-header">
+                <div class="ws-header-left">
+                    <span id="ws-emblem" class="ws-emblem"></span>
+                    <div>
+                        <h2 id="ws-title" class="ws-title">Workstation</h2>
+                        <div id="ws-subtitle" class="ws-subtitle">Click recipes to load or move items freely</div>
+                    </div>
+                </div>
+                <button type="button" id="btn-close-ws" class="ws-close-btn" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+            <div id="ws-body" class="ws-body"></div>
+            <div class="ws-inv-section">
+                <div class="ws-inv-header">
+                    <span class="ws-inv-label">Satchel &amp; Hotbar (1–8)</span>
+                    <span class="ws-inv-hint">Left-Click: Move · Right-Click: Eat / Drink</span>
+                </div>
+                <div id="ws-player-inv" class="ws-inv-grid"></div>
+                <div id="ws-hover-bar" class="ws-hover-bar">Hover any item or recipe to inspect details</div>
+            </div>
+        </div>
+    </div>
+    <div id="ws-cursor-ghost" class="ws-cursor-ghost hidden"></div>
+
+    <!-- PROFESSIONS MODAL (Press J) -->
+    <div id="professions-modal" class="ws-modal-backdrop hidden" role="dialog" aria-label="Professions">
+        <div class="hud-panel prof-window">
+            <div class="ws-header">
+                <div class="ws-header-left">
+                    <span class="ws-emblem"><svg viewBox="0 0 24 24" fill="none" stroke="#d49642" stroke-width="1.8"><path d="M12 2l3 6 6 1-4.5 4.2 1.2 6.3L12 16.4 6.3 19.5l1.2-6.3L3 9l6-1z"/></svg></span>
+                    <div>
+                        <h2 class="ws-title">Guild Professions &amp; Combos (J)</h2>
+                        <div id="prof-combat-status" class="prof-combat-pill ready">Out of Combat</div>
+                    </div>
+                </div>
+                <button type="button" id="btn-close-prof" class="ws-close-btn" aria-label="Close Professions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+            <div id="prof-body" class="prof-body"></div>
+        </div>
+    </div>
+
+    <!-- DIALOG: Interactive Cartographer's Field Atlas -->
+    <dialog id="map-dialog" class="atlas-dialog" aria-labelledby="map-title">
+        <div class="dialog-inner atlas-inner">
+            <div class="dialog-header atlas-header">
+                <div>
+                    <h2 id="map-title" class="dialog-title">Cartographer's Field Atlas</h2>
+                    <p id="map-status-line" class="dialog-sub mono-num">Click terrain to plot waypoint · Click Waystone to fast-travel · Hover Prospect Pins</p>
+                </div>
+                <div class="atlas-controls">
+                    <button type="button" id="btn-map-zoom-out" class="btn-secondary small" title="Zoom out" aria-label="Zoom out map">−</button>
+                    <button type="button" id="btn-map-zoom-in" class="btn-secondary small" title="Zoom in" aria-label="Zoom in map">+</button>
+                    <button type="button" id="btn-map-clear-wp" class="btn-secondary small" title="Clear active waypoint">Clear WP</button>
+                    <button type="button" id="btn-close-map" class="ws-close-btn" aria-label="Close Map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+                </div>
+            </div>
+            <div class="map-frame atlas-frame">
+                <canvas id="world-map-canvas" width="720" height="720"></canvas>
+            </div>
+            <div id="map-hover-bar" class="atlas-hover-bar mono-num">Move cursor over map to inspect coordinates, biomes, and Prospecting Pins</div>
+            <div class="map-legend mono-num">
+                <span><i class="dot you"></i>You</span>
+                <span><i class="dot pin"></i>Prospect Pin</span>
+                <span><i class="dot spring"></i>Spring</span>
+                <span><i class="dot waystone"></i>Waystone</span>
+                <span><i class="dot ruin"></i>Landmark</span>
+                <span><i class="dot camp"></i>Camp / Forge</span>
+                <span><i class="dot herb"></i>Herbivores</span>
+                <span><i class="dot pred"></i>Predators</span>
+                <span><i class="dot wp"></i>Waypoint</span>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- DIALOG: Field Manual & Expedition Codex -->
+    <dialog id="guide-dialog" aria-labelledby="guide-title">
+        <div class="dialog-inner">
+            <div class="dialog-header">
+                <div>
+                    <h1 id="guide-title" class="dialog-title">Aethelgard v10.0 Field Manual</h1>
+                    <p class="dialog-sub">Professions (J) · Medieval Armory · Multi-Slot Armor · Runeforge Infusions</p>
+                </div>
+                <button type="button" id="btn-close-guide" class="btn-primary small">Resume</button>
+            </div>
+            <div id="codex-summary" class="codex-bar mono-num"></div>
+            <div class="guide-grid">
+                <section class="guide-card">
+                    <h3>Vintage Story Metallurgy</h3>
+                    <ul>
+                        <li><strong>Stone → Copper:</strong> Gather Surface Copper markers or pan river gravel (E). Smelt Charcoal &amp; Copper Ingots in a placed <strong>Stone Furnace (E)</strong>.</li>
+                        <li><strong>Bronze Age:</strong> Use a <strong>Prospecting Pick (G)</strong> on stone to scan deep Tin, Zinc, Bismuth &amp; Electrum veins. Alloy Bronze in the Furnace and build a <strong>Bronze Anvil</strong>.</li>
+                        <li><strong>Iron &amp; Steel:</strong> Mine deep Hematite with a Bronze/Obsidian Pickaxe, smelt Iron Blooms in a <strong>Clay Bloomery (E)</strong>, hammer Ingots on the Anvil, then carburize Steel.</li>
+                    </ul>
+                </section>
+                <section class="guide-card">
+                    <h3>True Cave Darkness &amp; Wind</h3>
+                    <ul>
+                        <li><strong>Pitch-Black Caverns:</strong> Unlit caves are truly dark. Hold or plant <strong>Charcoal Torches (R)</strong> to illuminate 5 underground cave biomes (Dripstone, Fungal, Crystal Geode, Karst, Magma).</li>
+                        <li><strong>Altitude Wind:</strong> Caves are dead calm (0%), while high mountain peaks roar with freezing 2.5× gales that drain warmth and bend arrows.</li>
+                    </ul>
+                </section>
+                <section class="guide-card">
+                    <h3>Hardcore Survival &amp; Pathing</h3>
+                    <ul>
+                        <li><strong>Wounds &amp; Spoilage:</strong> Predators can inflict <strong>Bleeding</strong> (bandage with Herbal Poultice). Raw Venison spoils unless roasted. Tools wear down with use.</li>
+                        <li><strong>Smart Cave Pathing:</strong> Click anywhere to move — if trapped in a hole or cavern, your survivor will automatically dig tunnels/staircases or place blocks to climb out.</li>
+                    </ul>
+                </section>
+                <section class="guide-card">
+                    <h3>Realistic Charcoal Pits</h3>
+                    <ul>
+                        <li><strong>Split Firewood (B):</strong> Split any tree log into <strong>4× Firewood</strong>, dig a pit underground, and stack Firewood blocks inside (<strong>R</strong>).</li>
+                        <li><strong>Ignite &amp; Seal (E):</strong> Light the pile with a <strong>Charcoal Torch</strong> or <strong>Flint &amp; Steel</strong>, then seal <strong>every opening</strong> with solid dirt/stone within 30s (no air gaps!). Smoke rises for 45s before turning into <strong>Charcoal Piles</strong>.</li>
+                    </ul>
+                </section>
+                <section class="guide-card">
+                    <h3>Professions, Armory &amp; Runeforge</h3>
+                    <ul>
+                        <li><strong>Professions (J):</strong> Unlock 20 Base &amp; 6 Fused Unique Professions through gameplay. Swap out of combat across 2 Combat + 2 Support + 1 Auxiliary slots.</li>
+                        <li><strong>Medieval Armory &amp; Runeforge:</strong> Forge <strong>Daggers, Swords, Battleaxes, Warhammers, Halberds &amp; Crossbows</strong> (Right-Click to shoot), equip <strong>Helmets, Chests &amp; Boots</strong> (<strong>I</strong>), and infuse gear at a <strong>Runeforge Altar</strong>.</li>
+                    </ul>
+                </section>
+                <section class="guide-card">
+                    <h3>Expedition Milestones</h3>
+                    <ul id="milestones-list">
+                        <li>Attune 3 Ancient Waystones</li>
+                        <li>Forge Bronze, Iron, or Steel Gear</li>
+                        <li>Survive through Winter</li>
+                    </ul>
+                </section>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- DIALOG: Permadeath / New Expedition -->
+    <dialog id="death-dialog" aria-labelledby="death-heading">
+        <div class="dialog-inner death-box">
+            <h2 id="death-heading" class="dialog-title danger">Claimed by the Wild</h2>
+            <p id="death-cause" class="death-cause">Hypothermia overwhelmed your strength during a winter gale.</p>
+            <div class="death-stats mono-num">
+                <div><span>Days survived</span><strong id="stat-days">1</strong></div>
+                <div><span>Distance</span><strong id="stat-dist">0m</strong></div>
+                <div><span>Waystones</span><strong id="stat-waystones">0</strong></div>
+            </div>
+            <button type="button" id="btn-respawn" class="btn-primary full">Start New Expedition</button>
+        </div>
+    </dialog>
+
+    <script src="src/config/constants.js"></script>
+    <script src="src/engine/noise.js"></script>
+    <script src="src/engine/textures.js"></script>
+    <script src="src/engine/modelTextures.js"></script>
+    <script src="src/engine/audio.js"></script>
+    <script src="src/engine/renderer.js"></script>
+    <script src="src/engine/particles.js"></script>
+    <script src="src/world/voxels.js"></script>
+    <script src="src/world/lighting.js"></script>
+    <script src="src/world/voxelStructures.js"></script>
+    <script src="src/world/terrain.js"></script>
+    <script src="src/world/mesher.js"></script>
+    <script src="src/world/meshWorkerPool.js"></script>
+    <script src="src/world/v6Models.js"></script>
+    <script src="src/world/v7Models.js"></script>
+    <script src="src/world/v8Models.js"></script>
+    <script src="src/world/structures.js"></script>
+    <script src="src/world/treeModels.js"></script>
+    <script src="src/world/chunks.js"></script>
+    <script src="src/entities/player.js"></script>
+    <script src="src/entities/projectiles.js"></script>
+    <script src="src/entities/faunaModels.js"></script>
+    <script src="src/entities/faunaUpgrade.js"></script>
+    <script src="src/entities/wildlife.js"></script>
+    <script src="src/systems/climate.js"></script>
+    <script src="src/systems/homestead.js"></script>
+    <script src="src/systems/professions.js"></script>
+    <script src="src/systems/combatEffects.js"></script>
+    <script src="src/systems/crafting.js"></script>
+    <script src="src/systems/mining.js"></script>
+    <script src="src/systems/workstations.js"></script>
+    <script src="src/systems/dungeons.js"></script>
+    <script src="src/systems/interaction.js"></script>
+    <script src="src/systems/v7Hardcore.js"></script>
+    <script src="src/systems/voxelCraft.js"></script>
+    <script src="src/systems/inWorldVoxelCraft.js"></script>
+    <script src="src/systems/inWorldKilnsAndPits.js"></script>
+    <script src="src/systems/metallurgy.js"></script>
+    <script src="src/systems/ecologyV10.js"></script>
+    <script src="src/systems/mechPower.js"></script>
+    <script src="src/world/v10VoxelModels.js"></script>
+    <script src="src/systems/inWorldBarrels.js"></script>
+    <script src="src/systems/inWorldCooking.js"></script>
+    <script src="src/systems/inWorldFirepit.js"></script>
+    <script src="src/systems/inWorldGroundAndMech.js"></script>
+    <script src="src/systems/persistence.js"></script>
+    <script src="src/ui/hud.js"></script>
+    <script src="src/ui/map.js"></script>
+    <script src="src/main.js"></script>
+</body>
+</html>
