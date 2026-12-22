@@ -51,6 +51,146 @@ function makeCanvasTexture(size, drawFn, nearest = true) {
     return tex;
 }
 
+    // ========================================================================
+    // HAND-PAINTED SURFACES: 32x32 art tile; drawn 1.5 times per block in game, several hues, painted light
+    // Values are multipliers on the block colour (mean matched to the old grain).
+    // ========================================================================
+    function paintSurface(painter, targetMean = 194, N = 32) {
+        const px = new Array(N * N).fill(null).map(() => [190, 190, 190]);
+        const wrap = v => ((v % N) + N) % N;
+        const set = (x, y, c, k = 1) => { px[wrap(y) * N + wrap(x)] = [c[0] * k, c[1] * k, c[2] * k]; };
+        painter(set, N, wrap);
+        let sum = 0;
+        for (const c of px) sum += 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        const gain = targetMean ? targetMean / (sum / px.length) : 1; // 0 = keep absolute colours
+        return makeCanvasTexture(N * 4, ctx => {
+            for (let i = 0; i < px.length; i++) {
+                const c = px[i].map(v => Math.max(0, Math.min(255, Math.round(v * gain))));
+                ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+                ctx.fillRect((i % N) * 4, Math.floor(i / N) * 4, 4, 4);
+            }
+        });
+    }
+    const fillBase = (set, N, tones, seed) => {
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const clump = periodicNoise(x / (N / 4), y / (N / 4), 4, seed) * 0.65 + hash2(x, y, seed + 1) * 0.35;
+            set(x, y, tones[Math.max(0, Math.min(tones.length - 1, Math.floor((clump - 0.2) / 0.6 * tones.length)))]);
+        }
+    };
+    // Cellular stones: returns nearest-cell info with wrap-around
+    const cells = (N, count, seed) => {
+        const pts = [];
+        for (let i = 0; i < count; i++) pts.push([hash2(i, 1, seed) * N, hash2(i, 2, seed) * N]);
+        return (x, y) => {
+            let d1 = 1e9, d2 = 1e9, id = 0, dx = 0, dy = 0;
+            pts.forEach((p, i) => {
+                let ex = x - p[0], ey = y - p[1];
+                ex -= Math.round(ex / N) * N; ey -= Math.round(ey / N) * N;
+                const d = Math.hypot(ex, ey);
+                if (d < d1) { d2 = d1; d1 = d; id = i; dx = ex; dy = ey; } else if (d < d2) d2 = d;
+            });
+            return { edge: d2 - d1, id, lit: -(dx + dy), d: d1 };
+        };
+    };
+
+    function paintGrass(set, N) {
+        fillBase(set, N, [[132, 170, 118], [158, 196, 128], [180, 210, 134]], 301);
+        const blades = [[[120, 158, 108], [196, 226, 138]], [[138, 180, 110], [224, 236, 140]], [[110, 156, 122], [170, 214, 150]], [[156, 150, 100], [222, 204, 128]]];
+        for (let i = 0; i < 150 * (N / 32) ** 2; i++) {
+            const x = Math.floor(hash2(i, 0, 311) * N), y = Math.floor(hash2(i, 1, 311) * N);
+            const r = hash2(i, 2, 311), pal = blades[r > 0.93 ? 3 : Math.floor(r / 0.93 * 3)];
+            const len = 2 + Math.floor(hash2(i, 3, 311) * 3), lean = hash2(i, 4, 311) > 0.5 ? 1 : -1;
+            set(x + 1, y + 1, [96, 128, 92]);                       // shadow at the root
+            for (let k = 0; k < len; k++) set(x + (k >= 2 ? lean : 0), y - k, k >= len - 1 ? pal[1] : pal[0]);
+        }
+    }
+    function paintPebble(set, x, y, rx, ry, tone) {
+        for (let j = -ry; j <= ry; j++) for (let i = -rx; i <= rx; i++) {
+            const q = (i * i) / (rx * rx + 0.6) + (j * j) / (ry * ry + 0.6);
+            if (q > 1) continue;
+            const light = -(i / (rx + 1) + j / (ry + 1));
+            set(x + i, y + j, tone, light > 0.45 ? 1.22 : (light < -0.45 ? 0.76 : 1));
+        }
+        for (let i = -rx + 1; i <= rx; i++) set(x + i, y + ry + 1, [112, 90, 72]);  // cast shadow
+    }
+    function paintSoil(set, N) {
+        fillBase(set, N, [[168, 140, 116], [190, 160, 130], [208, 178, 144], [196, 158, 122]], 401);
+        for (let i = 0; i < 40 * (N / 32) ** 2; i++) set(hash2(i, 0, 405) * N | 0, hash2(i, 1, 405) * N | 0, [118, 96, 82]);
+        for (let i = 0; i < 11 * (N / 32) ** 2; i++) {
+            const tones = [[214, 200, 184], [178, 170, 164], [224, 188, 150]];
+            paintPebble(set, hash2(i, 0, 411) * N | 0, hash2(i, 1, 411) * N | 0, 1 + (hash2(i, 2, 411) > 0.6), 1, tones[i % 3]);
+        }
+        for (let i = 0; i < 5 * (N / 32) ** 2; i++) {             // roots and twigs
+            let x = hash2(i, 0, 421) * N | 0, y = hash2(i, 1, 421) * N | 0;
+            for (let k = 0; k < 6; k++) { set(x, y, [226, 196, 150]); set(x, y + 1, [124, 98, 78]); x++; if (hash2(i, k, 423) > 0.6) y++; }
+        }
+    }
+    function paintSand(set, N) {
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const wave = Math.sin((y + Math.sin(x / N * Math.PI * 4) * 2.2) / N * Math.PI * 8);
+            const g = hash2(x, y, 501);
+            let c = wave > 0.6 ? [216, 204, 172] : (wave < -0.7 ? [184, 164, 136] : [200, 186, 154]);
+            if (g > 0.90) c = [230, 222, 196]; else if (g < 0.09) c = [170, 146, 118];
+            set(x, y, c);
+        }
+        for (let i = 0; i < 7 * (N / 32) ** 2; i++) paintPebble(set, hash2(i, 0, 511) * N | 0, hash2(i, 1, 511) * N | 0, 1, 0, i % 2 ? [238, 230, 214] : [176, 156, 140]);
+    }
+    function paintRock(set, N) {
+        const at = cells(N, 7, 601);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const s = at(x, y), tone = [[190, 192, 196], [204, 200, 192], [178, 184, 194]][s.id % 3];
+            const grain = 0.93 + hash2(x, y, 603) * 0.14;
+            if (s.edge < 1.0) set(x, y, [112, 110, 116]);
+            else if (s.edge < 2.4) set(x, y, tone, (s.lit > 0 ? 1.20 : 0.82) * grain);
+            else set(x, y, tone, grain);
+        }
+        for (let i = 0; i < 14 * (N / 32) ** 2; i++) set(hash2(i, 0, 611) * N | 0, hash2(i, 1, 611) * N | 0, [168, 190, 140]);
+    }
+    function paintCobble(set, N) {
+        const at = cells(N, 22, 701);
+        const tones = [[206, 202, 194], [180, 182, 190], [214, 190, 166], [164, 160, 156]];
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const s = at(x, y);
+            if (s.edge < 1.2) set(x, y, [104, 92, 82]);
+            else set(x, y, tones[s.id % 4], 1 + Math.max(-0.26, Math.min(0.26, s.lit * 0.085)));
+        }
+    }
+    // Overlapping leaves with a lit upper half and dark gaps between them
+    function paintLeaves(set, N) {
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) set(x, y, hash2(x, y, 801) > 0.5 ? [112, 136, 116] : [132, 160, 128]);
+        const greens = [[182, 214, 152], [206, 228, 148], [160, 204, 170], [222, 218, 138]];
+        for (let i = 0; i < 95 * (N / 32) ** 2; i++) {
+            const x = hash2(i, 0, 811) * N | 0, y = hash2(i, 1, 811) * N | 0;
+            const r = hash2(i, 2, 811), c = greens[r > 0.94 ? 3 : Math.floor(r / 0.94 * 3)];
+            const dir = hash2(i, 3, 811) > 0.5 ? 1 : -1;
+            set(x, y, c, 1.16); set(x + dir, y, c, 1.16);
+            set(x - dir, y + 1, c); set(x, y + 1, c); set(x + dir, y + 1, c, 0.92);
+            set(x - dir, y + 2, c, 0.80); set(x, y + 2, c, 0.84);
+            set(x, y + 3, [92, 112, 98]); set(x - dir, y + 3, [92, 112, 98]);
+        }
+    }
+    // Broken, wandering bark plates with deep furrows
+    function paintBark(set, N, wrap) {
+        fillBase(set, N, [[190, 170, 150], [206, 188, 164], [218, 196, 166]], 901);
+        for (let f = 0; f < N * 6 / 32; f++) {
+            let x = Math.floor(f * 32 / 6 + hash2(f, 0, 911) * 3);
+            const start = x;
+            for (let y = 0; y < N; y++) {
+                const r = hash2(f, y, 913);
+                if (y > N - 5) x += Math.sign(start - x); else if (r > 0.76) x++; else if (r < 0.24) x--;
+                set(x, y, [106, 86, 76]);
+                if (hash2(f, y >> 2, 915) > 0.45) set(x + 1, y, [128, 106, 92]);
+                set(x - 1, y, [160, 140, 124]);
+                set(x + 2, y, [238, 218, 188]);
+            }
+        }
+        for (let i = 0; i < 12 * (N / 32) ** 2; i++) {                              // horizontal plate breaks
+            const x = hash2(i, 0, 921) * N | 0, y = hash2(i, 1, 921) * N | 0;
+            for (let k = 0; k < 4; k++) { set(x + k, y, [116, 96, 84]); set(x + k, y + 1, [232, 212, 184]); }
+        }
+        for (let i = 0; i < 16 * (N / 32) ** 2; i++) set(hash2(i, 0, 931) * N | 0, hash2(i, 1, 931) * N | 0, [164, 190, 140]);
+    }
+
 function createMaterialTextures() {
     // 1. Seamless 128×128 Rich Handcrafted Voxel Terrain Texture (crisp at both ISO & FP!)
     const terrain = makeCanvasTexture(128, (ctx, s) => {
@@ -746,55 +886,19 @@ function createMaterialTextures() {
     })();
 
     // 128x128 Natural Grass-Overhang-on-Earth Side Texture (top ~30% organic dangling grass blades over rich textured soil!)
-    const turfSide = makeCanvasTexture(128, (ctx, s) => {
-        const img = ctx.createImageData(s, s);
-        const data = img.data;
-        for (let y = 0; y < s; y++) {
-            const qy = y & ~3;
-            for (let x = 0; x < s; x++) {
-                const qx = x & ~3;
-                const wave1 = periodicNoise(qx / 20, 0.5, 6, 17);
-                const wave2 = periodicNoise(qx / 8,  1.2, 16, 31);
-                const blade = hash2(qx, 3, 59);
-                const overhangY = (Math.floor((24 + wave1 * 16 + wave2 * 10 + (blade > 0.70 ? 8 : 0)) / 4)) * 4;
-
-                const n1 = periodicNoise(qx / 32, qy / 32, 4, 11);
-                const n2 = periodicNoise(qx / 12, qy / 12, 10, 23);
-                const grit = hash2(qx, qy, 97);
-
-                let r, g, b;
-                if (qy < overhangY) {
-                    const bladeStr = 0.90 + (n2 - 0.5) * 0.24 + (grit - 0.5) * 0.14 - (qy / Math.max(4, overhangY)) * 0.10;
-                    r = Math.round(218 * bladeStr);
-                    g = Math.round(236 * bladeStr);
-                    b = Math.round(204 * bladeStr);
-                } else {
-                    const shadowCrease = (qy - overhangY < 4) ? 0.72 : 1.0;
-                    const soilMod = (0.86 + (n1 - 0.5) * 0.26 + (n2 - 0.5) * 0.22 + (grit - 0.5) * 0.16) * shadowCrease;
-                    const isPebble = (grit > 0.91 && n2 > 0.52);
-                    if (isPebble) {
-                        r = Math.round(142 * shadowCrease);
-                        g = Math.round(135 * shadowCrease);
-                        b = Math.round(124 * shadowCrease);
-                    } else {
-                        r = Math.round(110 * soilMod);
-                        g = Math.round(86 * soilMod);
-                        b = Math.round(64 * soilMod);
-                    }
-                }
-                const idx = (y * s + x) * 4;
-                data[idx]     = Math.max(0, Math.min(255, r));
-                data[idx + 1] = Math.max(0, Math.min(255, g));
-                data[idx + 2] = Math.max(0, Math.min(255, b));
-                data[idx + 3] = 255;
+    const turfSide = paintSurface((set, N) => {
+        paintSoil((x, y, c, k = 1) => set(x, y, [c[0] * 0.74, c[1] * 0.58, c[2] * 0.44], k), N); // soil is absolute brown
+        for (let x = 0; x < N; x++) {
+            const hang = 7 + Math.floor(periodicNoise(x / 6, 1.5, 8, 17) * 7) + (hash2(x, 3, 59) > 0.72 ? 4 : 0); // 48px tile
+            for (let y = 0; y < hang; y++) {
+                const g = hash2(x, y, 61);
+                set(x, y, y >= hang - 1 ? [190, 214, 140] : (g > 0.7 ? [220, 240, 176] : (g < 0.25 ? [156, 190, 140] : [196, 224, 156])));
             }
+            set(x, hang, [70, 50, 36]);
         }
-        ctx.putImageData(img, 0, 0);
-    }, true);
-
+    }, 0, 48);
     turfSide.wrapT = THREE.ClampToEdgeWrapping;
 
-    // 128x128 Natural Snow Side Texture (95% crisp white snow overhang + 5% soft cool-gray shading over frozen earth)
     const snowSide = makeCanvasTexture(128, (ctx, s) => {
         const img = ctx.createImageData(s, s);
         const data = img.data;
@@ -837,6 +941,10 @@ function createMaterialTextures() {
         }
         ctx.putImageData(img, 0, 0);
     }, true);
+
+    snowSide.wrapT = THREE.ClampToEdgeWrapping;
+
+    // 128x128 Natural Snow Top Texture (95% clean snow white, 5% subtle soft cool-gray wind ripples)
 
     snowSide.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -894,14 +1002,23 @@ function createMaterialTextures() {
         return tex;
     }
 
-    const worldTex = [terrain, oreAtlas, turfSide, snowSide, bark, logTop, planks, foliage, water, carvedStone, tableTop, tableSide, furnaceFront, furnaceSide];
+    const gGrass  = paintSurface(paintGrass);
+    const gSoil   = paintSurface(paintSoil);
+    const gSand   = paintSurface(paintSand, 202);
+    const gRock   = paintSurface(paintRock);
+    const gCobble = paintSurface(paintCobble, 188);
+    const barkPainted = paintSurface(paintBark, 192, 48);
+    const leavesPainted = paintSurface(paintLeaves, 190);
+
+    const worldTex = [terrain, oreAtlas, snowSide, logTop, planks, water, carvedStone, tableTop, tableSide, furnaceFront, furnaceSide];
     for (let i = 0; i < worldTex.length; i++) applyTextureContrast(worldTex[i], 1.18);
     applyTextureContrast(snowTop, 1.12);
     const spriteTex = [mcShortGrass, mcTallGrass, mcFern, mcFlower, mcReeds, mcKelp, mcSeagrass, mcCoral];
     for (let i = 0; i < spriteTex.length; i++) applyTextureContrast(spriteTex[i], 1.14);
 
     return {
-        terrain, oreAtlas, turfSide, snowSide, snowTop, bark, logTop, planks, foliage, water, carvedStone, tableTop, tableSide, furnaceFront, furnaceSide,
+        gGrass, gSoil, gSand, gRock, gCobble,
+        terrain, oreAtlas, turfSide, snowSide, snowTop, bark: barkPainted, logTop, planks, foliage: leavesPainted, water, carvedStone, tableTop, tableSide, furnaceFront, furnaceSide,
         mcShortGrass, mcTallGrass, mcFern, mcFlower, mcReeds, mcKelp, mcSeagrass, mcCoral
     };
 }

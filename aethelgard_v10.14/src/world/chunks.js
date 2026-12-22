@@ -126,13 +126,18 @@ function getSharedChunkMaterials(engine) {
                     // Painterly cool-blue skylight bounce in shadowed faces
                     vec3 coolSkyBounce = mix(uSkyTint, vec3(0.42, 0.64, 0.94), 0.35);
                     reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * skyFloored
-                        + diffuseColor.rgb * (skyFloored * 0.14 * mix(0.22, 1.0, clamp(uDaylight, 0.0, 1.0))) * coolSkyBounce;
+                        + diffuseColor.rgb * (skyFloored * 0.03 * mix(0.22, 1.0, clamp(uDaylight, 0.0, 1.0))) * coolSkyBounce;
                     reflectedLight.indirectSpecular *= skyFloored;
                     totalEmissiveRadiance += diffuseColor.rgb * (emCurve * emissionColor);
                 }
     `;
 
     solidTerrainMat.onBeforeCompile = (shader) => {
+        shader.uniforms.gGrass = { value: textures.gGrass };
+        shader.uniforms.gSoil = { value: textures.gSoil };
+        shader.uniforms.gSand = { value: textures.gSand };
+        shader.uniforms.gRock = { value: textures.gRock };
+        shader.uniforms.gCobble = { value: textures.gCobble };
         shader.uniforms.uTime = envUniforms.uTime;
         shader.uniforms.uWindDir = envUniforms.uWindDir;
         shader.uniforms.uCloudCover = envUniforms.uCloudCover || { value: 0.42 };
@@ -171,6 +176,11 @@ function getSharedChunkMaterials(engine) {
                 uniform vec3 uSunDir;
                 uniform vec3 uHeldLightPos;
                 uniform float uHeldLightIntensity;
+                uniform sampler2D gGrass;
+                uniform sampler2D gSoil;
+                uniform sampler2D gSand;
+                uniform sampler2D gRock;
+                uniform sampler2D gCobble;
                 uniform float uCaveAmbient;
                 uniform float uWetness;
                 varying vec3 vTerrainWorldPos;
@@ -204,8 +214,28 @@ function getSharedChunkMaterials(engine) {
                     vec2 uvMacro = (rotA * worldPlane) * 0.13;
                     vec2 uvMid   = (rotB * worldPlane) * 0.37;
 
-                    vec4 fineTex  = texture2D(map, vMapUv);
-                    vec4 midTex   = texture2D(map, uvMid);
+                    // sample every surface (keeps mip derivatives valid), then pick by tag
+                    float surf = floor((vMapUv.x + 0.01) / 32.0);
+                    vec2 artUv = worldPlane * 1.5; // world-anchored, so the tile never seams at block edges
+                    // Anti-repeat: wobbly patches (crisp on the pixel grid) each use a shifted,
+                    // turned or mirrored copy of the tile. Explicit gradients avoid mip seams.
+                    vec2 px = floor(artUv * 32.0) / 32.0;
+                    vec2 warp = vec2(terrainVNoise(px * 3.1), terrainVNoise(px * 3.1 + 7.7)) - 0.5;
+                    vec2 patchId = floor(px * 1.3 + warp * 1.1);
+                    float r1 = terrainHash21(patchId), r2 = terrainHash21(patchId + 19.19), r3 = terrainHash21(patchId + 41.7);
+                    vec2 shift = floor(vec2(r1, r2) * 32.0) / 32.0;
+                    vec2 gx = dFdx(artUv), gy = dFdy(artUv);
+                    // sand ripples have a direction, so they are only shifted and mirrored
+                    vec2 flip = vec2(r3 > 0.5 ? -1.0 : 1.0, 1.0);
+                    vec4 sSand = textureGrad(gSand, artUv * flip + shift, gx * flip, gy * flip);
+                    bool turn = fract(r3 * 7.0) > 0.5 && an.y > 0.5;  // never turn wall textures
+                    vec2 tUv = (turn ? artUv.yx : artUv) * flip + shift;
+                    vec2 tgx = (turn ? gx.yx : gx) * flip, tgy = (turn ? gy.yx : gy) * flip;
+                    vec4 sGrass = textureGrad(gGrass, tUv, tgx, tgy), sSoil = textureGrad(gSoil, tUv, tgx, tgy);
+                    vec4 sRock = textureGrad(gRock, tUv, tgx, tgy), sCobble = textureGrad(gCobble, tUv, tgx, tgy);
+                    // grass side of a soil block and every wall use their own pattern
+                    vec4 fineTex = surf < 0.5 ? sGrass : (surf < 1.5 ? sSoil : (surf < 2.5 ? sSand : (surf < 3.5 ? sRock : sCobble)));
+                    vec4 midTex   = fineTex;
                     vec4 macroTex = texture2D(map, uvMacro);
 
                     float nMacro = terrainVNoise(worldPlane * 0.09);
@@ -444,6 +474,12 @@ function getSharedChunkMaterials(engine) {
                     mvPosition.x += sway * uWindDir.x * tipFactor;
                     mvPosition.z += sway * uWindDir.y * tipFactor;
                 #endif
+                #if defined(USE_INSTANCING) && defined(USE_MAP)
+                    vec3 leafScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+                    vec3 an = abs(objectNormal);
+                    vec2 face = an.x > 0.5 ? leafScale.zy : (an.y > 0.5 ? leafScale.xz : leafScale.xy);
+                    vMapUv = uv * face * 1.125;
+                #endif
                 #ifdef USE_INSTANCING
                     vFolWorldNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
                 #else
@@ -460,7 +496,7 @@ function getSharedChunkMaterials(engine) {
         vertexColors: true,
         map: textures.water,
         transparent: true,
-        opacity: 0.80,
+        opacity: 0.66,
         roughness: 0.14,
         metalness: 0.08
     });
@@ -562,7 +598,11 @@ function getSharedChunkMaterials(engine) {
                     float sunBroad = pow(max(dot(N, H), 0.0), 16.0) * 0.25 * clamp(uDaylight, 0.0, 1.0) * step(0.4, wSkyCurve);
                     vec3 sunColW = vec3(1.0, 0.91, 0.72);
                     // Deepen water tint at steep viewing angles, reflect sky/sun at grazing Fresnel angles
-                    vec3 deepTint = gl_FragColor.rgb * mix(vec3(0.72, 0.90, 0.96), vec3(0.42, 0.68, 0.80), 1.0 - fresnel);
+                    vec3 deepTint = gl_FragColor.rgb * mix(vec3(0.82, 0.98, 1.08), vec3(0.62, 0.86, 1.05), 1.0 - fresnel);
+                    float ca = sin(vWaterWorldPos.x * 2.3 + sin(vWaterWorldPos.z * 1.7 + uTime * 0.9));
+                    float cb = sin(vWaterWorldPos.z * 2.6 + sin(vWaterWorldPos.x * 1.9 - uTime * 0.7));
+                    float caustic = pow(1.0 - abs(ca + cb) * 0.5, 9.0);
+                    deepTint += vec3(0.09, 0.15, 0.18) * caustic * clamp(uDaylight, 0.0, 1.0) * wSkyCurve * step(0.5, vWaterWorldNorm.y);
                     vec3 reflCol = skyRefl + sunColW * (sunSpec + sunBroad) + wEmCurve * vec3(0.85, 0.65, 0.45) * (0.45 + fresnel * 0.55);
                     gl_FragColor.rgb = mix(deepTint, reflCol, clamp(0.18 + fresnel * 0.68, 0.0, 0.82) * step(0.5, vWaterWorldNorm.y));
                 }

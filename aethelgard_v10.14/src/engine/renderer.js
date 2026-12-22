@@ -97,8 +97,8 @@ function createRendererEngine(canvas) {
     renderer.localClippingEnabled = true;
     if (THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
     const HAS_MODERN_PP = false; // Single-pass native AgX forward rendering (zero flicker, locked 60fps!)
-    renderer.toneMapping = THREE.AgXToneMapping || THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.92;
 
     const gpuInfo = detectGpuInfo(renderer);
     const textures = createMaterialTextures();
@@ -311,7 +311,7 @@ function createRendererEngine(canvas) {
                     float cirrus = smoothstep(0.52 - uOvercast * 0.14, 0.80, wisp) * smoothstep(0.04, 0.24, y) * (1.0 - smoothstep(0.78, 1.0, y) * 0.35);
                     vec3 cirrusCol = mix(uHorizonColor * 1.02, uSunColor * 0.98, pow(sunDot, 4.0) * (0.35 + uGoldenFactor * 0.45));
                     cirrusCol = mix(cirrusCol, vec3(0.16, 0.22, 0.32), uNightFactor * 0.85);
-                    col = mix(col, cirrusCol, cirrus * (0.24 + uOvercast * 0.18));
+                    col = mix(col, cirrusCol, cirrus * (0.06 + uOvercast * 0.3));
 
                     // Volumetric-feel sunlit cumulus cloud layer (thickens & darkens cleanly during rain)
                     vec2 cumUv = d.xz / (y + 0.32) * 0.88 + vec2(uTime * 0.0085, -uTime * 0.0035);
@@ -325,7 +325,7 @@ function createRendererEngine(canvas) {
                     vec3 cloudShadowCol = mix(uHorizonColor * 0.76, vec3(0.32, 0.38, 0.46), 0.35 + uOvercast * 0.45);
                     vec3 cumCol = mix(cloudShadowCol, cloudBright, cloudTopLit * (1.0 - uOvercast * 0.42));
                     cumCol = mix(cumCol, vec3(0.11, 0.16, 0.24), uNightFactor * 0.88);
-                    col = mix(col, cumCol, cloudMask * (0.68 + uOvercast * 0.24));
+                    col = mix(col, cumCol, cloudMask * uOvercast * 0.85);
                 }
 
                 // Subtle northern aurora veil on clear nights
@@ -340,6 +340,7 @@ function createRendererEngine(canvas) {
                 }
 
                 gl_FragColor = vec4(col, 1.0);
+                #include <colorspace_fragment>
             }
         `
     });
@@ -438,12 +439,13 @@ function createRendererEngine(canvas) {
     // ========================================================================
     // Drifting Layered Volumetric-Look Voxel Clouds (Above 114m Peaks)
     // ========================================================================
-    const cloudClusters = 28;
-    const puffsPerCluster = 2;
+    const cloudClusters = 70;
+    const puffsPerCluster = 4;
     const cloudCount = cloudClusters * puffsPerCluster;
     const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
     const cloudMat = new THREE.MeshLambertMaterial({
         color: 0xd4dde4,
+        emissive: 0x777788,
         transparent: true,
         opacity: 0.68,
         fog: true,
@@ -453,31 +455,20 @@ function createRendererEngine(canvas) {
     cloudInst.frustumCulled = false;
     const cloudData = [];
     const _puffCol = new THREE.Color();
+    const CELL = 8;
+    let cloudSeed = 9173;
+    const cloudRand = () => (cloudSeed = (cloudSeed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < cloudClusters; i++) {
-        const cx = (Math.random() - 0.5) * 360;
-        const cz = (Math.random() - 0.5) * 360;
-        const cy = 113 + Math.random() * 14;
-        const baseSx = 15 + Math.random() * 18;
-        const baseSy = 1.6 + Math.random() * 1.2;
-        const baseSz = 11 + Math.random() * 14;
-
-        // Main lower cloud deck
-        cloudData.push({
-            ox: cx, oz: cz, y: cy,
-            sx: baseSx, sy: baseSy, sz: baseSz
-        });
-        cloudInst.setColorAt(i * 2, _puffCol.setHex(0xcbd5de));
-
-        // Sunlit upper cumulus crown
-        cloudData.push({
-            ox: cx + (Math.random() - 0.5) * baseSx * 0.35,
-            oz: cz + (Math.random() - 0.5) * baseSz * 0.35,
-            y: cy + baseSy * 0.68,
-            sx: baseSx * (0.58 + Math.random() * 0.18),
-            sy: baseSy * (0.85 + Math.random() * 0.35),
-            sz: baseSz * (0.58 + Math.random() * 0.18)
-        });
-        cloudInst.setColorAt(i * 2 + 1, _puffCol.setHex(0xe4ebf0));
+        const cx = Math.round((cloudRand() - 0.5) * 360 / CELL) * CELL;
+        const cz = Math.round((cloudRand() - 0.5) * 360 / CELL) * CELL;
+        const cy = 115 + (i % 3) * 0.05;
+        for (let p = 0; p < puffsPerCluster; p++) {
+            // p=0 is the anchor; the rest are offsets (made absolute on first update)
+            const ox = p === 0 ? cx : Math.round((cloudRand() - 0.5) * 4) * CELL;
+            const oz = p === 0 ? cz : (p - 1.5) * CELL;
+            cloudData.push({ ox, oz, y: cy + p * 0.02, sx: CELL * (1 + Math.floor(cloudRand() * 3)), sy: 4, sz: CELL });
+            cloudInst.setColorAt(i * puffsPerCluster + p, _puffCol.setHex(0xffffff));
+        }
     }
     if (cloudInst.instanceColor) cloudInst.instanceColor.needsUpdate = true;
     scene.add(cloudInst);
@@ -671,8 +662,8 @@ function createRendererEngine(canvas) {
                     const idx = baseIdx + p;
                     const c = cloudData[idx];
                     if (p > 0) {
-                        c.ox += wx + shiftX;
-                        c.oz += wz + shiftZ;
+                        if (!c.abs) { c.ox += base.ox; c.oz += base.oz; c.abs = true; }
+                        else { c.ox += wx + shiftX; c.oz += wz + shiftZ; }
                     }
                     dummy.position.set(c.ox, c.y, c.oz);
                     dummy.scale.set(c.sx, c.sy, c.sz);

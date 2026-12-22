@@ -12,19 +12,19 @@ const { soundEngine } = window.AE;
 const { sampleTerrainAt } = window.AE;
 const { setBerryFruitVisibility } = window.AE;
 
-const cDayTop     = new THREE.Color(0x224872);
-const cDayMid     = new THREE.Color(0x4d79a3);
-const cDayHor     = new THREE.Color(0x88a2b5);
-const cDuskTop    = new THREE.Color(0x202740);
-const cDuskMid    = new THREE.Color(0x634857);
-const cDuskHor    = new THREE.Color(0xb87048);
+const cDayTop     = new THREE.Color(0x5b86d6);
+const cDayMid     = new THREE.Color(0x9db4ea);
+const cDayHor     = new THREE.Color(0xd9cde8);
+const cDuskTop    = new THREE.Color(0x47619f);
+const cDuskMid    = new THREE.Color(0xa98fc0);
+const cDuskHor    = new THREE.Color(0xf2b8a8);
 const cNightTop   = new THREE.Color(0x060a13);
 const cNightMid   = new THREE.Color(0x0c1524);
 const cNightHor   = new THREE.Color(0x152030);
 const cStormHor   = new THREE.Color(0x44525e);
 const cSandHor    = new THREE.Color(0xb09064);
 const cWhite      = new THREE.Color(0xd2dce4);
-const cGroundDay  = new THREE.Color(0x46504a);
+const cGroundDay  = new THREE.Color(0x6b6a48);
 const cGroundDusk = new THREE.Color(0x4a3d35);
 const cGroundNight = new THREE.Color(0x283240);
 const cTmpTop     = new THREE.Color();
@@ -179,7 +179,7 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
     engine.dirLight.target.position.set(snapX, snapY, snapZ);
     engine.dirLight.target.updateMatrixWorld();
 
-    const daylight = THREE.MathUtils.clamp((sunHeight + 0.22) / 1.05, 0.0, 1.0);
+    const daylight = THREE.MathUtils.clamp((sunHeight + 0.18) / 0.62, 0.0, 1.0);
     const nightFactor = 1.0 - daylight;
     const golden = Math.exp(-Math.pow((sunHeight - 0.08) / 0.22, 2));
     const overcastLevel = (world.weather === WEATHER_TYPES.STORM || world.weather === WEATHER_TYPES.BLIZZARD)
@@ -192,7 +192,7 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
 
     if (sunHeight > -0.1) {
         engine.dirLight.color.setHex(world.lightningFlash > 0.2 ? 0xd4e6ff : (golden > 0.32 ? 0xff9e4a : 0xffe8bc));
-        engine.dirLight.intensity = (0.75 + daylight * 2.85) * weatherDim + flashBoost * 2.4;
+        engine.dirLight.intensity = (0.75 + daylight * 3.4) * weatherDim + flashBoost * 2.4;
     } else {
         engine.dirLight.color.setHex(world.lightningFlash > 0.2 ? 0xd4e6ff : 0x6f98cc);
         engine.dirLight.intensity = 0.65 * weatherDim + flashBoost * 2.0;
@@ -207,8 +207,8 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
         engine.hemiLight.color.setHex(0x465c78);
         cTmpGround.setHex(0x222933);
     } else {
-        engine.hemiLight.intensity = (0.34 + daylight * 0.38) * rainDim + flashBoost * 0.35;
-        engine.hemiLight.color.setHex(nightFactor > 0.6 ? 0x3b5882 : (golden > 0.38 ? 0xc28a6b : 0x6498d8));
+        engine.hemiLight.intensity = (0.34 + daylight * 0.52) * rainDim + flashBoost * 0.35;
+        engine.hemiLight.color.setHex(nightFactor > 0.6 ? 0x3b5882 : (golden > 0.38 ? 0xb9a0d0 : 0x9db9e6));
         cTmpGround.copy(cGroundNight).lerp(cGroundDay, daylight).lerp(cGroundDusk, golden * 0.55);
         cTmpGround.multiplyScalar(0.72);
     }
@@ -268,7 +268,7 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
         engine.updateSkyIBL(_sunDir, daylight, nightFactor, golden, overcastLevel, isUnderground);
     }
     if (engine.envUniforms && engine.envUniforms.uCaveAmbient) {
-        const targetCaveAmb = isUnderground ? 0.72 : ((0.28 + nightFactor * 0.12) * rainDim);
+        const targetCaveAmb = isUnderground ? 0.72 : ((nightFactor * 0.12) * rainDim);
         engine.envUniforms.uCaveAmbient.value = THREE.MathUtils.lerp(
             engine.envUniforms.uCaveAmbient.value,
             targetCaveAmb,
@@ -284,8 +284,9 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
     }
 
     engine.starMat.opacity = Math.max(0, (nightFactor - 0.32) * 1.45) * (1.0 - overcastLevel * 0.85);
-    engine.cloudMat.color.copy(cTmpHor).lerp(cWhite, 0.24 * daylight * (1.0 - overcastLevel * 0.35));
-    engine.cloudMat.opacity = THREE.MathUtils.clamp(0.60 + overcastLevel * 0.20 - nightFactor * 0.25, 0.34, 0.82);
+    engine.cloudMat.color.copy(cTmpHor).lerp(cWhite, 0.8 * daylight * (1.0 - overcastLevel * 0.35));
+    engine.cloudMat.emissiveIntensity = daylight * (1.0 - overcastLevel * 0.6);
+    engine.cloudMat.opacity = THREE.MathUtils.clamp(0.90 - nightFactor * 0.5, 0.4, 0.92);
 
     if (isUnderground) {
         engine.scene.background.setHex(0x141922);
@@ -303,7 +304,7 @@ function updateClimateAndAtmosphere(dt, world, player, engine, particles, paintM
             ? 1.12
             : ((curBiome === BIOMES.ALPINE || curBiome === BIOMES.SNOW_PEAK || curBiome === BIOMES.GLACIAL_ICE_PEAKS) ? 1.08 : 1.0);
         const isoFogScale = (engine.camState && engine.camState.mode === 'iso') ? 0.52 : 1.0;
-        engine.scene.fog.density = Math.min(0.030, baseFog * qualityFogScale * timeMistBoost * biomeMistBoost * isoFogScale);
+        engine.scene.fog.density = Math.min(0.030, 0.72 * baseFog * qualityFogScale * timeMistBoost * biomeMistBoost * isoFogScale);
     }
 
     // Wire organic rain ambience with smooth cave-depth fade (audible near cave mouths, fades to silence deep underground)

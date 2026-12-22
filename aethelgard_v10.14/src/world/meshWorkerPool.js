@@ -564,6 +564,15 @@ function runMeshJob(msg) {
         rawQuads++; greedyQuads++;
     };
 
+    // 0 grass, 1 soil, 2 sand, 3 rock, 4 pebbles
+    const surfaceMaterial = (id, isTop) => {
+        if (id === BLOCK.GRASS || id === BLOCK.MOSS || id === BLOCK.BIRCH_GRASS || id === BLOCK.SAVANNA_GRASS || id === BLOCK.JUNGLE_TURF || id === BLOCK.HEATHER) return isTop ? 0 : 1;
+        if (id === BLOCK.DIRT || id === BLOCK.PEAT || id === BLOCK.MUD || id === BLOCK.ASH) return 1;
+        if (id === BLOCK.SAND || id === BLOCK.SALT_CRUST || id === BLOCK.SANDSTONE) return 2;
+        if (id === BLOCK.GRAVEL || id === BLOCK.COBBLE || id === BLOCK.RUBBLE) return 4;
+        return 3;
+    };
+
     const emitGreedyQuad = (f, d, u0, v0, w, h, cell) => {
         const b = buckets[cell.bucket];
         const face = FACES[f];
@@ -597,7 +606,9 @@ function runMeshJob(msg) {
         b.pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]);
         const nx = face.dir[0], ny = face.dir[1], nz = face.dir[2];
         b.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-        b.uv.push(0, 0, w, 0, w, h, 0, h);
+        // material tag for the ground shader: u shifted by 32 per material (textures repeat)
+        const mu = cell.bucket === BUCKET_SOLID ? 32 * surfaceMaterial(cell.id, f === 0) : 0;
+        b.uv.push(mu, 0, mu + w, 0, mu + w, h, mu, h);
         const aos = [a0, a1, a2, a3];
         for (let c = 0; c < 4; c++) {
             const ao = aos[c];
